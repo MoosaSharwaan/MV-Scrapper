@@ -219,31 +219,6 @@ fun HomeScreen(sharedUrl: MutableState<String?>, onAdded: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Open a .torrent file") }
 
-        Recent()
-    }
-}
-
-@Composable
-private fun Recent() {
-    val items by Downloads.items.collectAsStateWithLifecycle()
-    val recent = items.sortedByDescending { it.createdAt }.take(4)
-    if (recent.isEmpty()) return
-    Spacer(Modifier.height(6.dp))
-    Eyebrow("Recent")
-    recent.forEach { item ->
-        val status = when (item.state) {
-            State.Done -> "done"
-            State.Failed -> "failed"
-            State.Canceled -> "canceled"
-            State.Waiting -> "waiting"
-            State.Running -> "${(item.progress * 100).toInt()} %"
-            State.Processing -> "processing"
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RowText(item.title, dots(item.spec.label, formatDuration(item.durationSec)), Modifier.weight(1f))
-            Spacer(Modifier.width(10.dp))
-            Text(status, color = if (item.state == State.Failed) Danger else Mute, fontSize = 13.sp)
-        }
     }
 }
 
@@ -284,7 +259,7 @@ private fun InfoContent(meta: VideoMeta, onBack: () -> Unit, onDownload: (Spec, 
             item {
                 Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { showPart = !showPart }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                        Text(if (showPart) "Advanced ▴" else "Advanced ▾: part of the video, chapters")
+                        Text(if (showPart) "Hide advanced" else "Advanced: part of the video, chapters")
                     }
                     if (showPart) {
                         Eyebrow("Only part of the video")

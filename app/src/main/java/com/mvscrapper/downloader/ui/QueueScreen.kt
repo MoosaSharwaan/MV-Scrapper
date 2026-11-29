@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -110,7 +111,7 @@ private fun GroupCard(group: List<Item>, open: Boolean, onToggle: () -> Unit) {
                 dots("Playlist", "$done of $total done", if (running > 0) "$running downloading" else "", if (waiting > 0) "$waiting waiting" else ""),
                 Modifier.weight(1f),
             )
-            Text(if (open) "▴" else "▾", color = Mute, fontSize = 18.sp)
+            Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = if (open) "Collapse" else "Expand", tint = Mute)
         }
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Amber, trackColor = Line)
         if (failed > 0 || canceled > 0) {

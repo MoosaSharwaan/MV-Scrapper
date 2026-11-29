@@ -31,6 +31,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.mvscrapper.downloader.ui.Amber
+import com.mvscrapper.downloader.ui.AppIcons
+import com.mvscrapper.downloader.ui.BrowserState
+import com.mvscrapper.downloader.ui.Line
+import com.mvscrapper.downloader.ui.Mute
 import com.mvscrapper.downloader.ui.AppTheme
 import com.mvscrapper.downloader.ui.BrowserScreen
 import com.mvscrapper.downloader.ui.HomeScreen
@@ -71,7 +93,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val TABS = listOf("⌂" to "Home", "◎" to "Browser", "⇩" to "Queue", "▤" to "Library", "⚙" to "Settings")
+private val TABS = listOf(
+    AppIcons.Home to "Home",
+    AppIcons.Browser to "Browser",
+    AppIcons.Queue to "Queue",
+    AppIcons.Library to "Library",
+    AppIcons.Settings to "Settings",
+)
 
 @Composable
 private fun Root(sharedUrl: MutableState<String?>) {
@@ -83,30 +111,42 @@ private fun Root(sharedUrl: MutableState<String?>) {
     AskPermissionsOnce()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // One browser for the whole session, so its page survives switching tabs.
+    val browser = remember { BrowserState() }
+    DisposableEffect(Unit) { onDispose { browser.destroy() } }
     LaunchedEffect(sharedUrl.value) { if (sharedUrl.value != null) tab = 0 }
 
     Scaffold(
-        bottomBar = {
-            NavigationBar {
-                TABS.forEachIndexed { i, (glyph, label) ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i },
-                        icon = { Text(glyph, fontSize = 20.sp) },
-                        label = { Text(label) },
-                        colors = NavigationBarItemDefaults.colors(),
-                    )
-                }
-            }
-        },
+        bottomBar = { BottomBar(tab) { tab = it } },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
                 0 -> HomeScreen(sharedUrl, onAdded = { tab = 2 })
-                1 -> BrowserScreen(sharedUrl)
+                1 -> BrowserScreen(browser, sharedUrl)
                 2 -> QueueScreen()
                 3 -> LibraryScreen()
                 else -> SettingsScreen()
+            }
+        }
+    }
+}
+
+/** A compact tab bar: 56 dp instead of Material's 80 dp. */
+@Composable
+private fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Color(0xFF07080A))) {
+        HorizontalDivider(color = Line)
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp)) {
+            TABS.forEachIndexed { i, (icon, label) ->
+                val on = i == selected
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clickable { onSelect(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(icon, contentDescription = label, tint = if (on) Amber else Mute, modifier = Modifier.size(22.dp))
+                    Text(label, color = if (on) Amber else Mute, fontSize = 11.sp, maxLines = 1)
+                }
             }
         }
     }
