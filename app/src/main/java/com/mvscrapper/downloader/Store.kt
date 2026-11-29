@@ -38,6 +38,7 @@ object Store {
         put("section", it.section); put("splitChapters", it.splitChapters)
         put("group", it.group); put("groupTitle", it.groupTitle)
         put("referer", it.referer); put("cookies", it.cookies); put("userAgent", it.userAgent)
+        put("saveFolder", it.saveFolder)
         put("spec", JSONObject().apply {
             put("label", it.spec.label); put("format", it.spec.format); put("sort", it.spec.sort)
             put("audio", it.spec.audio); put("container", it.spec.container); put("size", it.spec.sizeBytes)
@@ -72,6 +73,7 @@ object Store {
             referer = o.optString("referer"),
             cookies = o.optString("cookies"),
             userAgent = o.optString("userAgent"),
+            saveFolder = o.optString("saveFolder"),
         )
     }
 }

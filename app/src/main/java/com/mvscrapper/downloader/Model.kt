@@ -119,6 +119,8 @@ data class Item(
     val referer: String = "",
     val cookies: String = "",
     val userAgent: String = "",
+    /** Folder chosen for this download (a document-tree URI); empty = Movies / Music / Download. */
+    val saveFolder: String = "",
 ) {
     val isActive: Boolean get() = state == State.Running || state == State.Processing
     val isTorrent: Boolean get() = url.startsWith("magnet:", ignoreCase = true)

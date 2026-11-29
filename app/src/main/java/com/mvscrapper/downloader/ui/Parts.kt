@@ -96,3 +96,39 @@ fun CheckMark(on: Boolean) {
         if (on) Text("✓", color = Color(0xFF1A1204), fontSize = 14.sp)
     }
 }
+
+/**
+ * "Save to" on the download screens. Starts at your default (Settings → Save location); Change
+ * picks another folder for this download only. [value] is a folder URI, or empty for the default folders.
+ */
+@Composable
+fun SaveToRow(value: String, defaultLabel: String, onChange: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val default = com.mvscrapper.downloader.Prefs.saveFolder.value.orEmpty()
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                onChange(uri.toString())
+            } catch (_: SecurityException) {
+                android.widget.Toast.makeText(context, "Android didn't allow that folder. Pick another one.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val label = if (value.isEmpty()) defaultLabel else com.mvscrapper.downloader.Storage.treeName(context, value)
+    Column {
+        Eyebrow("Save to")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), color = Ink, fontSize = 14.sp, maxLines = 2)
+            androidx.compose.material3.TextButton(onClick = { pick.launch(null) }) { Text("Change") }
+            if (value != default) {
+                androidx.compose.material3.TextButton(onClick = { onChange(default) }) { Text("Use default") }
+            }
+        }
+    }
+}

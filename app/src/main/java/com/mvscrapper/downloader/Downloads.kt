@@ -39,8 +39,12 @@ object Downloads {
 
     fun get(id: String): Item? = _items.value.firstOrNull { it.id == id }
 
-    fun enqueue(meta: VideoMeta, spec: Spec, section: String = "", splitChapters: Boolean = false) {
+    fun enqueue(
+        meta: VideoMeta, spec: Spec, section: String = "", splitChapters: Boolean = false,
+        saveFolder: String = Prefs.saveFolder.value.orEmpty(),
+    ) {
         val item = Item(
+            saveFolder = saveFolder,
             section = section,
             splitChapters = splitChapters,
             folder = if (splitChapters) Storage.folderName(meta.title) else "",
@@ -65,6 +69,7 @@ object Downloads {
         val spec = if (audio) Spec(label = "Audio · from browser", format = "ba/b", audio = "best")
         else Spec(label = "Video · from browser", format = "bv*+ba/b", container = "mp4/mkv")
         val item = Item(
+            saveFolder = Prefs.saveFolder.value.orEmpty(),
             id = UUID.randomUUID().toString(),
             url = mediaUrl,
             title = title,
@@ -81,12 +86,16 @@ object Downloads {
     }
 
     /** Queues every chosen video of a playlist, saved together in a folder named after it. */
-    fun enqueueAll(playlist: PlaylistMeta, entries: List<PlaylistEntry>, spec: Spec) {
+    fun enqueueAll(
+        playlist: PlaylistMeta, entries: List<PlaylistEntry>, spec: Spec,
+        saveFolder: String = Prefs.saveFolder.value.orEmpty(),
+    ) {
         val folder = Storage.folderName(playlist.title)
         val now = System.currentTimeMillis()
         val group = if (entries.size > 1) UUID.randomUUID().toString() else ""
         val items = entries.mapIndexed { i, e ->
             Item(
+                saveFolder = saveFolder,
                 group = group,
                 groupTitle = playlist.title,
                 id = UUID.randomUUID().toString(),
@@ -105,7 +114,7 @@ object Downloads {
     }
 
     /** Queues the chosen files of a magnet link as one entry (rule R14: same queue and limits). */
-    fun enqueueTorrent(meta: TorrentMeta, chosen: List<TorrentFile>) {
+    fun enqueueTorrent(meta: TorrentMeta, chosen: List<TorrentFile>, saveFolder: String = Prefs.saveFolder.value.orEmpty()) {
         val id = UUID.randomUUID().toString()
         Torrents.saveMetadata(app, id, meta.metadata)
         val size = chosen.sumOf { it.sizeBytes }
@@ -119,6 +128,7 @@ object Downloads {
             sizeBytes = size,
             folder = Storage.folderName(meta.name),
             torrentFiles = chosen.map { it.index },
+            saveFolder = saveFolder,
         )
         synchronized(lock) { _items.value = _items.value + item }
         persist()
@@ -222,14 +232,14 @@ object Downloads {
             // Keep the torrent's own sub-folders under Download/MV Downloader/<name>.
             val rel = f.parentFile?.relativeTo(dir)?.path.orEmpty()
             val sub = listOf(item.folder, rel).filter { it.isNotEmpty() && it != "." }.joinToString("/")
-            Storage.saveDownload(app, f, sub).toString()
+            Storage.saveDownload(app, f, sub, item.saveFolder).toString()
         }
         update(id) {
             it.copy(
                 state = State.Done, progress = 1f, etaSec = 0,
                 fileUri = uris.first(), fileUris = uris, fileName = files.first().name,
                 sizeBytes = files.sumOf { f -> f.length() },
-                message = "Saved ${files.size} file${if (files.size == 1) "" else "s"} to ${Storage.downloadsLabel(item.folder)}",
+                message = "Saved ${files.size} file${if (files.size == 1) "" else "s"} to ${Storage.labelFor(app, item.saveFolder, false, true, item.folder)}",
             )
         }
         dir.deleteRecursively()
@@ -271,14 +281,14 @@ object Downloads {
             val files = chapters.ifEmpty {
                 listOf(finished(dir).maxByOrNull { it.length() } ?: error("yt-dlp finished but no file was found"))
             }
-            val uris = files.map { Storage.save(app, it, item.spec.isAudio, item.folder).toString() }
+            val uris = files.map { Storage.save(app, it, item.spec.isAudio, item.folder, item.saveFolder).toString() }
             update(id) {
                 it.copy(
                     state = State.Done, progress = 1f, etaSec = 0,
                     fileUri = uris.first(), fileUris = uris, fileName = files.first().name,
                     sizeBytes = files.sumOf { f -> f.length() },
-                    message = if (files.size > 1) "Saved ${files.size} chapters to ${Storage.folderLabel(item.spec.isAudio, item.folder)}"
-                    else "Saved to ${Storage.folderLabel(item.spec.isAudio, item.folder)}",
+                    message = if (files.size > 1) "Saved ${files.size} chapters to ${Storage.labelFor(app, item.saveFolder, item.spec.isAudio, false, item.folder)}"
+                    else "Saved to ${Storage.labelFor(app, item.saveFolder, item.spec.isAudio, false, item.folder)}",
                 )
             }
             dir.deleteRecursively()

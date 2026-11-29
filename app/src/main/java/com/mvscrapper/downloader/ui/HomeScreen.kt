@@ -48,7 +48,9 @@ import com.mvscrapper.downloader.Engine
 import com.mvscrapper.downloader.Fetched
 import com.mvscrapper.downloader.PlaylistEntry
 import com.mvscrapper.downloader.PlaylistMeta
+import com.mvscrapper.downloader.Prefs
 import com.mvscrapper.downloader.Spec
+import com.mvscrapper.downloader.Storage
 import com.mvscrapper.downloader.State
 import com.mvscrapper.downloader.Subscriptions
 import androidx.compose.material3.Switch
@@ -132,8 +134,8 @@ fun HomeScreen(sharedUrl: MutableState<String?>, onAdded: () -> Unit) {
             InfoContent(
                 meta = found.meta,
                 onBack = { meta = null },
-                onDownload = { spec, section, split ->
-                    Downloads.enqueue(found.meta, spec, section, split)
+                onDownload = { spec, section, split, folder ->
+                    Downloads.enqueue(found.meta, spec, section, split, folder)
                     Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
                     meta = null
                     url = ""
@@ -149,8 +151,8 @@ fun HomeScreen(sharedUrl: MutableState<String?>, onAdded: () -> Unit) {
                 canPickSingle = Regex("""[?&]v=""").containsMatchIn(found.meta.url),
                 onOnlyThis = { fetch(single = true) },
                 onBack = { meta = null },
-                onDownload = { entries, spec ->
-                    Downloads.enqueueAll(found.meta, entries, spec)
+                onDownload = { entries, spec, folder ->
+                    Downloads.enqueueAll(found.meta, entries, spec, folder)
                     Toast.makeText(context, "Added ${entries.size} to queue", Toast.LENGTH_SHORT).show()
                     meta = null
                     url = ""
@@ -163,8 +165,8 @@ fun HomeScreen(sharedUrl: MutableState<String?>, onAdded: () -> Unit) {
             TorrentContent(
                 torrent = found.meta,
                 onBack = { meta = null },
-                onDownload = { files ->
-                    Downloads.enqueueTorrent(found.meta, files)
+                onDownload = { files, folder ->
+                    Downloads.enqueueTorrent(found.meta, files, folder)
                     Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
                     meta = null
                     url = ""
@@ -224,8 +226,9 @@ fun HomeScreen(sharedUrl: MutableState<String?>, onAdded: () -> Unit) {
 
 /** What yt-dlp found: presets first, then each resolution (rule R10). */
 @Composable
-private fun InfoContent(meta: VideoMeta, onBack: () -> Unit, onDownload: (Spec, String, Boolean) -> Unit) {
+private fun InfoContent(meta: VideoMeta, onBack: () -> Unit, onDownload: (Spec, String, Boolean, String) -> Unit) {
     var picked by remember(meta) { mutableStateOf(Spec.MP4_1080) }
+    var saveTo by remember(meta) { mutableStateOf(Prefs.saveFolder.value.orEmpty()) }
     var showPart by remember(meta) { mutableStateOf(false) }
     var from by remember(meta) { mutableStateOf("") }
     var to by remember(meta) { mutableStateOf("") }
@@ -243,6 +246,8 @@ private fun InfoContent(meta: VideoMeta, onBack: () -> Unit, onDownload: (Spec, 
                     Thumb(meta.thumbnail, Modifier.fillMaxWidth())
                     Text(meta.title, color = Ink, fontSize = 20.sp, lineHeight = 26.sp)
                     Text(dots(formatDuration(meta.durationSec), meta.site), color = Mute, fontSize = 13.sp)
+                    Spacer(Modifier.height(4.dp))
+                    SaveToRow(saveTo, Storage.folderLabel(picked.isAudio, if (split) Storage.folderName(meta.title) else "")) { saveTo = it }
                     Spacer(Modifier.height(4.dp))
                     Eyebrow("Presets")
                 }
@@ -282,7 +287,7 @@ private fun InfoContent(meta: VideoMeta, onBack: () -> Unit, onDownload: (Spec, 
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onBack) { Text("Cancel") }
-            Button(onClick = { onDownload(picked, section.orEmpty(), split) }, enabled = !badRange, modifier = Modifier.weight(1f)) {
+            Button(onClick = { onDownload(picked, section.orEmpty(), split, saveTo) }, enabled = !badRange, modifier = Modifier.weight(1f)) {
                 val size = formatSize(picked.sizeBytes)
                 Text(if (size.isEmpty()) "Download" else "Download · ~$size")
             }
@@ -297,8 +302,9 @@ private fun PlaylistContent(
     canPickSingle: Boolean,
     onOnlyThis: () -> Unit,
     onBack: () -> Unit,
-    onDownload: (List<PlaylistEntry>, Spec) -> Unit,
+    onDownload: (List<PlaylistEntry>, Spec, String) -> Unit,
 ) {
+    var saveTo by remember(playlist) { mutableStateOf(Prefs.saveFolder.value.orEmpty()) }
     var picked by remember(playlist) { mutableStateOf(Spec.MP4_1080) }
     var chosen by remember(playlist) { mutableStateOf(playlist.entries.indices.toSet()) }
     val all = chosen.size == playlist.entries.size
@@ -320,6 +326,8 @@ private fun PlaylistContent(
                         onClick = { Subscriptions.add(playlist, picked) },
                         enabled = !subscribed,
                     ) { Text(if (subscribed) "Subscribed" else "Subscribe: get new uploads when the app opens") }
+                    Spacer(Modifier.height(4.dp))
+                    SaveToRow(saveTo, Storage.folderLabel(false, Storage.folderName(playlist.title))) { saveTo = it }
                     Spacer(Modifier.height(4.dp))
                     Eyebrow("Format for all videos")
                 }
@@ -352,7 +360,7 @@ private fun PlaylistContent(
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onBack) { Text("Cancel") }
             Button(
-                onClick = { onDownload(playlist.entries.filterIndexed { i, _ -> i in chosen }, picked) },
+                onClick = { onDownload(playlist.entries.filterIndexed { i, _ -> i in chosen }, picked, saveTo) },
                 enabled = chosen.isNotEmpty(),
                 modifier = Modifier.weight(1f),
             ) { Text("Download ${chosen.size}") }
@@ -362,7 +370,8 @@ private fun PlaylistContent(
 
 /** The files inside a magnet link. All ticked; untick the ones you don't want. */
 @Composable
-private fun TorrentContent(torrent: TorrentMeta, onBack: () -> Unit, onDownload: (List<TorrentFile>) -> Unit) {
+private fun TorrentContent(torrent: TorrentMeta, onBack: () -> Unit, onDownload: (List<TorrentFile>, String) -> Unit) {
+    var saveTo by remember(torrent) { mutableStateOf(Prefs.saveFolder.value.orEmpty()) }
     var chosen by remember(torrent) { mutableStateOf(torrent.files.map { it.index }.toSet()) }
     val all = chosen.size == torrent.files.size
     val total = torrent.files.filter { it.index in chosen }.sumOf { it.sizeBytes }
@@ -378,6 +387,7 @@ private fun TorrentContent(torrent: TorrentMeta, onBack: () -> Unit, onDownload:
                         dots("${torrent.files.size} files", formatSize(torrent.files.sumOf { it.sizeBytes })),
                         color = Mute, fontSize = 13.sp,
                     )
+                    SaveToRow(saveTo, Storage.downloadsLabel(Storage.folderName(torrent.name))) { saveTo = it }
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Eyebrow("Files · ${chosen.size} selected", modifier = Modifier.weight(1f))
                         TextButton(onClick = { chosen = if (all) emptySet() else torrent.files.map { it.index }.toSet() }) {
@@ -402,7 +412,7 @@ private fun TorrentContent(torrent: TorrentMeta, onBack: () -> Unit, onDownload:
             }
             item {
                 Text(
-                    "Saves to Download/MV Downloader. Sharing stops as soon as the download finishes.",
+                    "Sharing stops as soon as the download finishes.",
                     color = Mute, fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp),
                 )
             }
@@ -410,7 +420,7 @@ private fun TorrentContent(torrent: TorrentMeta, onBack: () -> Unit, onDownload:
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onBack) { Text("Cancel") }
             Button(
-                onClick = { onDownload(torrent.files.filter { it.index in chosen }) },
+                onClick = { onDownload(torrent.files.filter { it.index in chosen }, saveTo) },
                 enabled = chosen.isNotEmpty(),
                 modifier = Modifier.weight(1f),
             ) { Text(dots("Download ${chosen.size}", formatSize(total))) }

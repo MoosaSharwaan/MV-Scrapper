@@ -35,9 +35,18 @@ object Storage {
     private fun customLabel(sub: String): String? =
         Prefs.saveFolderName.value?.takeIf { Prefs.saveFolder.value != null }?.let { it + if (sub.isNotEmpty()) "/$sub" else "" }
 
-    /** The folder you chose in Settings, if Android still lets the app write to it. */
-    private fun customTree(context: Context): DocumentFile? =
-        Prefs.saveFolder.value?.let { DocumentFile.fromTreeUri(context, Uri.parse(it)) }?.takeIf { it.canWrite() }
+    /** A chosen folder, if Android still lets the app write to it. */
+    private fun customTree(context: Context, tree: String): DocumentFile? =
+        tree.takeIf { it.isNotEmpty() }?.let { DocumentFile.fromTreeUri(context, Uri.parse(it)) }?.takeIf { it.canWrite() }
+
+    /** The display name of a chosen folder. */
+    fun treeName(context: Context, tree: String): String =
+        runCatching { DocumentFile.fromTreeUri(context, Uri.parse(tree))?.name }.getOrNull() ?: "Chosen folder"
+
+    /** Where one download is saved, as shown to you. */
+    fun labelFor(context: Context, tree: String, audio: Boolean, torrent: Boolean, sub: String): String =
+        if (tree.isNotEmpty()) treeName(context, tree) + (if (sub.isNotEmpty()) "/$sub" else "")
+        else if (torrent) downloadsRel(sub) else relPath(audio, sub)
 
     /** Copies [file] into the chosen folder, creating [sub] folders as needed. */
     private fun saveToTree(context: Context, root: DocumentFile, file: File, sub: String, mime: String): Uri {
@@ -59,11 +68,12 @@ object Storage {
         title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim().trim('.').take(80).ifBlank { "Playlist" }
 
     /** Copies [file] into MediaStore and returns its content URI. */
-    fun save(context: Context, file: File, audio: Boolean, sub: String = ""): Uri {
+    /** [tree]: the folder chosen for this download, or empty for Movies / Music. */
+    fun save(context: Context, file: File, audio: Boolean, sub: String = "", tree: String = ""): Uri {
         val resolver = context.contentResolver
         val mime = mimeOf(file.name, audio)
         val collection = if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        customTree(context)?.let { return saveToTree(context, it, file, sub, mime) }
+        customTree(context, tree)?.let { return saveToTree(context, it, file, sub, mime) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -107,11 +117,11 @@ object Storage {
     fun downloadsLabel(sub: String = "") = customLabel(sub) ?: downloadsRel(sub)
 
     /** Copies a torrent file into Download/MV Downloader/[sub] (rule R15), or the chosen folder. Any file type. */
-    fun saveDownload(context: Context, file: File, sub: String): Uri {
+    fun saveDownload(context: Context, file: File, sub: String, tree: String = ""): Uri {
         val resolver = context.contentResolver
         val ext = file.name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-        customTree(context)?.let { return saveToTree(context, it, file, sub, mime) }
+        customTree(context, tree)?.let { return saveToTree(context, it, file, sub, mime) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
