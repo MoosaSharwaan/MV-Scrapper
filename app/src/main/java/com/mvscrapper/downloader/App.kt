@@ -9,6 +9,7 @@ class App : Application() {
         Prefs.init(this)
         Downloads.init(this)
         Subscriptions.init(this)
+        SiteSearch.init(this)
         thread(name = "engine-init") {
             Engine.init(this)
             if (Engine.status.value == Engine.Status.Ready) {

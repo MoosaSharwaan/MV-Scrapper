@@ -51,7 +51,15 @@ import com.mvscrapper.downloader.PlaylistMeta
 import com.mvscrapper.downloader.Prefs
 import com.mvscrapper.downloader.Spec
 import com.mvscrapper.downloader.Storage
+import com.mvscrapper.downloader.SiteResult
+import com.mvscrapper.downloader.SiteSearch
 import com.mvscrapper.downloader.State
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.mutableIntStateOf
 import com.mvscrapper.downloader.Subscriptions
 import androidx.compose.material3.Switch
 import com.mvscrapper.downloader.TorrentFile
@@ -221,6 +229,86 @@ fun HomeScreen(sharedUrl: MutableState<String?>, onAdded: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Open a .torrent file") }
 
+        SiteSearchSection(enabled = !loading) { result ->
+            loading = true
+            error = null
+            meta = null
+            scope.launch {
+                try {
+                    meta = withContext(Dispatchers.IO) { Fetched.Torrent(SiteSearch.open(context, result)) }
+                } catch (t: Throwable) {
+                    error = Engine.cleanError(t)
+                } finally {
+                    loading = false
+                }
+            }
+        }
+    }
+}
+
+/** Search box for your own sites (Settings → My sites). Tapping a result opens its torrent. */
+@Composable
+private fun ColumnScope.SiteSearchSection(enabled: Boolean, onOpen: (SiteResult) -> Unit) {
+    val sites by SiteSearch.sites.collectAsStateWithLifecycle()
+    if (sites.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var query by rememberSaveable { mutableStateOf("") }
+    var siteIndex by rememberSaveable { mutableIntStateOf(0) }
+    var searching by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<SiteResult>?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val site = sites[siteIndex.coerceIn(0, sites.lastIndex)]
+
+    fun search() {
+        if (query.isBlank()) return
+        searching = true
+        problem = null
+        scope.launch {
+            try {
+                results = withContext(Dispatchers.IO) { SiteSearch.search(site, query) }
+            } catch (t: Throwable) {
+                problem = Engine.cleanError(t)
+                results = null
+            } finally {
+                searching = false
+            }
+        }
+    }
+
+    Eyebrow("Search my sites", modifier = Modifier.padding(top = 6.dp))
+    if (sites.size > 1) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            sites.forEachIndexed { i, s -> FilterChip(selected = i == siteIndex, onClick = { siteIndex = i; results = null }, label = { Text(s.name) }) }
+        }
+    }
+    OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text("Search ${site.name}") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { search() }),
+        trailingIcon = {
+            if (searching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else TextButton(onClick = { search() }, enabled = enabled && query.isNotBlank()) { Text("Search") }
+        },
+    )
+    problem?.let { Text(it, color = Danger, fontSize = 13.sp) }
+    val list = results
+    if (list != null && list.isEmpty()) Text("Nothing found on ${site.name}.", color = Mute, fontSize = 14.sp)
+    if (!list.isNullOrEmpty()) {
+        LazyColumn(Modifier.weight(1f)) {
+            items(list) { r ->
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = enabled) { onOpen(r) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RowText(r.title, dots(r.size, if (r.seeds.isNotEmpty()) "${r.seeds} seeds" else "", if (r.leeches.isNotEmpty()) "${r.leeches} peers" else ""), Modifier.weight(1f))
+                }
+                HorizontalDivider(color = Line)
+            }
+        }
     }
 }
 

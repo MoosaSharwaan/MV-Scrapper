@@ -7,6 +7,8 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.OutlinedTextField
+import com.mvscrapper.downloader.SiteSearch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -186,6 +188,8 @@ fun SettingsScreen() {
             }) { Text(if (playlistLimit == 0) "All" else "First $playlistLimit") }
         }
 
+        MySites()
+
         Eyebrow("Subscriptions", modifier = Modifier.padding(top = 22.dp, bottom = 2.dp))
         Text(
             "Checked only when the app opens. Subscribe from a playlist or channel on Home.",
@@ -240,5 +244,34 @@ private fun FlagSetting(flag: Prefs.Flag, title: String, detail: String) {
     val on by flag.state.collectAsStateWithLifecycle()
     Setting(title, detail) {
         Switch(checked = on, onCheckedChange = { flag.set(it) })
+    }
+}
+
+/** Your own torrent sites, searched from Home. */
+@Composable
+private fun MySites() {
+    val context = LocalContext.current
+    val sites by SiteSearch.sites.collectAsStateWithLifecycle()
+    var name by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    Eyebrow("My sites", modifier = Modifier.padding(top = 22.dp, bottom = 2.dp))
+    Text(
+        "Search your own torrent site from Home. Use the address of its search results, with {query} where the words go, " +
+            "e.g. https://yoursite.com/search/all/{query}/. If the site needs a login, sign in once on the Browser tab.",
+        color = Mute, fontSize = 13.sp, lineHeight = 18.sp,
+    )
+    sites.forEach { site ->
+        Setting(site.name, site.searchUrl) {
+            OutlinedButton(onClick = { SiteSearch.remove(site) }) { Text("Remove") }
+        }
+    }
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name (optional)") }, singleLine = true)
+        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Search address with {query}") }, singleLine = true)
+        OutlinedButton(onClick = {
+            val problem = SiteSearch.add(name, address)
+            if (problem == null) { name = ""; address = "" }
+            Toast.makeText(context, problem ?: "Site added", Toast.LENGTH_LONG).show()
+        }, enabled = address.isNotBlank()) { Text("Add site") }
     }
 }
