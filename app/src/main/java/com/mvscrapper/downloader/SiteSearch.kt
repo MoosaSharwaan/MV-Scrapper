@@ -2,6 +2,7 @@ package com.mvscrapper.downloader
 
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.WebSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -66,18 +67,45 @@ object SiteSearch {
         runCatching { file().writeText(arr.toString()) }
     }
 
-    /** Fetches a page with the browser's identity and any cookies from signing in on the Browser tab. */
-    private fun get(url: String): Document {
+    /**
+     * The Browser tab's identity. Bot checks (Cloudflare and similar) tie their pass cookie to it,
+     * so a check passed once in the Browser tab then also lets the search through.
+     */
+    private val userAgent: String by lazy {
+        runCatching { WebSettings.getDefaultUserAgent(app) }.getOrNull()
+            ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+    }
+
+    private fun connect(url: String, timeoutMs: Int): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = true
         conn.connectTimeout = 15_000
-        conn.readTimeout = 20_000
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
+        conn.readTimeout = timeoutMs
+        conn.setRequestProperty("User-Agent", userAgent)
+        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.let { conn.setRequestProperty("Cookie", it) }
-        val code = conn.responseCode
+        return conn
+    }
+
+    private const val BOT_CHECK =
+        "ERROR: The site is showing a \"checking your browser\" page to the app. Open the site once in the Browser tab, " +
+            "wait until its real page appears, then search again."
+
+    /** Fetches a page with the browser's identity and any cookies from the Browser tab. */
+    private fun get(url: String): Document {
+        val conn = connect(url, 20_000)
+        val code = try {
+            conn.responseCode
+        } catch (e: java.io.IOException) {
+            throw IllegalStateException("ERROR: Couldn't reach ${URL(url).host}: ${e.message}")
+        }
+        val body = (if (code >= 400) conn.errorStream else conn.inputStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+        val botCheck = body.contains("cf-chl", true) || body.contains("challenge-platform", true) ||
+            body.contains("Just a moment", true) || body.contains("Checking your browser", true)
+        if (botCheck) throw IllegalStateException(BOT_CHECK)
         if (code >= 400) throw IllegalStateException("ERROR: The site answered $code for $url")
-        val html = conn.inputStream.use { it.readBytes().decodeToString() }
-        return Jsoup.parse(html, conn.url.toString())
+        return Jsoup.parse(body, conn.url.toString())
     }
 
     private val SIZE = Regex("""\d+(?:[.,]\d+)?\s*(?:[KMGT]i?B|bytes)""", RegexOption.IGNORE_CASE)
@@ -129,12 +157,11 @@ object SiteSearch {
             torrentUrl = torrentUrl ?: page.select("a[href]").firstOrNull { isTorrentFile(it.attr("href")) }?.absUrl("href")
         }
         val t = torrentUrl ?: throw IllegalStateException("ERROR: No magnet link or .torrent file found for this result.")
-        val conn = URL(t).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 30_000
-        runCatching { CookieManager.getInstance().getCookie(t) }.getOrNull()?.let { conn.setRequestProperty("Cookie", it) }
-        val bytes = conn.inputStream.use { it.readBytes() }
+        val bytes = try {
+            connect(t, 30_000).inputStream.use { it.readBytes() }
+        } catch (e: java.io.IOException) {
+            throw IllegalStateException("ERROR: Couldn't get the .torrent file from ${URL(t).host}: ${e.message}")
+        }
         return Torrents.fromTorrentFile(bytes)
     }
 }
