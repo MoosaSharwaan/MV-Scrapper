@@ -93,20 +93,32 @@ object SiteSearch {
             "wait until its real page appears, then search again."
 
     /** Fetches a page with the browser's identity and any cookies from the Browser tab. */
-    private fun get(url: String): Document {
-        val conn = connect(url, 20_000)
+    private fun get(url: String, timeoutMs: Int = 20_000): Document {
+        val conn = connect(url, timeoutMs)
         val code = try {
             conn.responseCode
         } catch (e: java.io.IOException) {
             throw IllegalStateException("ERROR: Couldn't reach ${URL(url).host}: ${e.message}")
         }
         val body = (if (code >= 400) conn.errorStream else conn.inputStream)?.use { it.readBytes().decodeToString() }.orEmpty()
-        val botCheck = body.contains("cf-chl", true) || body.contains("challenge-platform", true) ||
-            body.contains("Just a moment", true) || body.contains("Checking your browser", true)
+        val doc = Jsoup.parse(body, conn.url.toString())
+        // Normal Cloudflare pages also load a "challenge-platform" script, so only the check page's
+        // own title, or a refusal carrying the check, counts as a bot check.
+        val title = doc.title()
+        val botCheck = title.contains("Just a moment", true) || title.contains("Attention Required", true) ||
+            title.contains("Checking your browser", true) || (code in setOf(403, 429, 503) && body.contains("cf-chl", true))
         if (botCheck) throw IllegalStateException(BOT_CHECK)
         if (code >= 400) throw IllegalStateException("ERROR: The site answered $code for $url")
-        return Jsoup.parse(body, conn.url.toString())
+        return doc
     }
+
+    /** A torrent's info hash inside a link, e.g. itorrents.net/torrent/5B1E…39F.torrent: 40 hex or 32 base32 characters. */
+    private val HASH = Regex("""(?<![0-9A-Za-z])([0-9A-Fa-f]{40}|[A-Z2-7]{32})(?![0-9A-Za-z])""")
+
+    private fun magnetFromHash(href: String, title: String): String? =
+        HASH.find(href.substringAfterLast('/').substringBefore('?').substringBefore(".torrent"))?.value?.let {
+            "magnet:?xt=urn:btih:$it&dn=" + URLEncoder.encode(title, "UTF-8")
+        }
 
     private val SIZE = Regex("""\d+(?:[.,]\d+)?\s*(?:[KMGT]i?B|bytes)""", RegexOption.IGNORE_CASE)
     private fun isTorrentFile(href: String) = href.substringBefore('?').endsWith(".torrent", ignoreCase = true)
@@ -136,26 +148,33 @@ object SiteSearch {
             .maxByOrNull { it.text().length }
         val title = nameLink?.text()?.trim().orEmpty()
         val cells = tr.select("td").map { it.text().trim() }
-        val size = cells.firstOrNull { SIZE.matches(it) } ?: cells.firstNotNullOfOrNull { SIZE.find(it)?.value }.orEmpty()
+        // A whole cell like "6.04 GB". Partial matches are ignored: ad rows show speeds like "5891 KB/Sec".
+        val size = cells.firstOrNull { SIZE.matches(it) }.orEmpty()
         // LimeTorrents marks seeders and leechers with these classes; otherwise take the numeric cells.
         val seeds = tr.selectFirst("td.tdseed")?.text()?.trim()
             ?: cells.filter { c -> c.replace(",", "").all { it.isDigit() } && c.isNotEmpty() }.getOrNull(0).orEmpty()
         val leeches = tr.selectFirst("td.tdleech")?.text()?.trim()
             ?: cells.filter { c -> c.replace(",", "").all { it.isDigit() } && c.isNotEmpty() }.getOrNull(1).orEmpty()
-        // A row is a result only if it has a name and looks like a torrent (link, file or size).
-        if (title.length < 3 || (magnet == null && torrent == null && size.isEmpty())) return null
-        return SiteResult(title, size, seeds, leeches, nameLink?.absUrl("href")?.ifBlank { null }, magnet, torrent)
+        // A row is a result only if it has a name and a magnet / .torrent link, or a real size and a
+        // link on the same site. That leaves out ad rows that point to other sites.
+        val detail = nameLink?.absUrl("href")?.ifBlank { null }
+        val sameSite = detail != null && runCatching { URL(detail).host == URL(tr.ownerDocument()?.location() ?: "").host }.getOrDefault(false)
+        if (title.length < 3) return null
+        if (magnet == null && torrent == null && !(size.isNotEmpty() && sameSite)) return null
+        return SiteResult(title, size, seeds, leeches, detail, magnet ?: torrent?.let { magnetFromHash(it, title) }, torrent)
     }
 
     /** Turns a result into the torrent's file list: magnet first, then the detail page, then a .torrent file. Blocking. */
     fun open(context: Context, r: SiteResult): TorrentMeta {
-        r.magnet?.let { return Torrents.fetch(context, it) }
+        // A magnet from the detail page lists the site's trackers, so it finds peers fastest; the
+        // one built from the hash in the list relies on DHT. Use the page's when it loads.
         var torrentUrl = r.torrentUrl
         if (r.detailUrl != null) {
-            val page = get(r.detailUrl)
-            page.selectFirst("a[href^=magnet:]")?.attr("href")?.let { return Torrents.fetch(context, it) }
-            torrentUrl = torrentUrl ?: page.select("a[href]").firstOrNull { isTorrentFile(it.attr("href")) }?.absUrl("href")
+            val page = runCatching { get(r.detailUrl, if (r.magnet != null) 10_000 else 20_000) }.getOrElse { e -> if (r.magnet == null) throw e else null }
+            page?.selectFirst("a[href^=magnet:]")?.attr("href")?.let { return Torrents.fetch(context, it) }
+            torrentUrl = torrentUrl ?: page?.select("a[href]")?.firstOrNull { isTorrentFile(it.attr("href")) }?.absUrl("href")
         }
+        r.magnet?.let { return Torrents.fetch(context, it) }
         val t = torrentUrl ?: throw IllegalStateException("ERROR: No magnet link or .torrent file found for this result.")
         val bytes = try {
             connect(t, 30_000).inputStream.use { it.readBytes() }
